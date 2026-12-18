@@ -8,8 +8,8 @@ Conception, déploiement et validation d'une maquette de système d'information 
 |---|---|
 | Équipe | Alexandre, Mendhy et Ethane |
 | Dépôt | [LeSurvivant9/sae4a-valdore-services](https://github.com/LeSurvivant9/sae4a-valdore-services) |
-| Phase actuelle | Conception — deux séances de brainstorming réalisées |
-| Déploiement | Non commencé |
+| Phase actuelle | Déploiement du socle réseau et de la virtualisation |
+| Déploiement | En cours — Proxmox, Catalyst, OPNsense et Debian interne en service ; bascule d'adressage et intégration de l'AD en cours |
 | Validation enseignante de l'architecture | À obtenir et à consigner |
 
 ## 1. Objectif et périmètre
@@ -56,28 +56,28 @@ Pour chaque ticket :
 
 | Ressource / contrainte | Situation connue |
 |---|---|
-| Matériel | Réservé au trinôme |
-| Mémoire | 32 Go de RAM |
-| Processeur | Intel Xeon, environ 3,6 GHz ; modèle et nombre de cœurs à relever |
-| Stockage | Environ 300 Go ; capacité réellement utilisable à confirmer |
-| Réseau | Catalyst 3750 et routeur Cisco prévus par le sujet |
+| Matériel | HPE ProLiant `t3f` pour les VM ; Windows Server sur un ordinateur séparé |
+| Mémoire | 31 Gio de RAM reconnus sur le HPE |
+| Processeur | Intel Xeon E5-2623 v4 à 2,60 GHz, 4 cœurs et 8 threads |
+| Stockage | Volume logique de 279,4 Gio ; `local` pour les ISO et modèles, `local-lvm` de 171,3 Gio pour les disques des VM |
+| Réseau | Cisco Catalyst `WS-C3750-48PS-S` (`SW01`), IOS `12.2(50)SE4` ; switch général partagé par quatre groupes ; aucun routeur Cisco physique dédié au trinôme |
 | Accès | Uniquement en salle, aucun accès distant hors séance |
 | Fonctionnement nocturne | Les VM pourront rester en fonctionnement la nuit pour démontrer l'exécution planifiée des sauvegardes ; créneau et disponibilité de l'hôte/NAS à organiser |
 | Persistance | Données conservées jusqu'à la fin des séances de janvier |
 | NAS | Emplacement, capacité et modalités d'accès à confirmer |
-| Virtualisation | Choix proposé : Proxmox VE ; disponibilité et autorisation à confirmer |
+| Virtualisation | Proxmox VE 9.3.1 installé sur `t3f` |
 
-La maquette reste **isolée**. Tout raccordement au réseau de l'établissement ou à Internet nécessite la validation préalable de l'équipe enseignante. Les utilisateurs et données sont fictifs.
+Le WAN simulé reste isolé. Le raccordement au switch général répond au besoin d'administration depuis l'îlot ; le cloisonnement entre groupes et l'accès depuis les prises de la salle restent à valider. Tout raccordement au réseau de l'établissement ou à Internet nécessite la validation préalable de l'équipe enseignante. Les utilisateurs et données sont fictifs.
 
 Le travail hors salle porte principalement sur la conception, la documentation, les scripts et la préparation des tests. Le matériel de l'école constitue l'environnement de validation commun.
 
 ## 4. Architecture proposée
 
-> Cette section décrit une cible de conception, pas une infrastructure déjà déployée. Les préférences logicielles restent à étayer par les matrices de choix de M3.
+> Le schéma décrit la cible ; le câblage et le journal précisent ce qui est déjà en place. Les préférences logicielles restent à étayer par les matrices de choix de M3.
 
 ### Principes
 
-- OPNsense assure le routage inter-zones, le filtrage restrictif, la translation d'adresses et OpenVPN.
+- OPNsense assure le routage et le filtrage inter-zones. La translation d'adresses et OpenVPN seront configurés avec le WAN simulé.
 - Le Catalyst 3750 fonctionne en niveau 2 et transporte les VLAN.
 - Les services exposés et internes sont hébergés sur des machines distinctes.
 - L'administration utilise une zone dédiée et des comptes nominatifs séparés des comptes courants.
@@ -89,21 +89,21 @@ Le travail hors salle porte principalement sur la conception, la documentation, 
 ```mermaid
 flowchart TB
     EXT["Internet simulé — 198.51.100.0/24<br/>Télétravailleur et client externe"]
-    RTR["Routeur Cisco — opérateur simulé"]
+    RTR["Routeur opérateur simulé<br/>VM à déployer"]
     PUB["Bloc public du site — 203.0.113.0/29"]
     FW["OPNsense VM<br/>WAN, NAT, filtrage, routage inter-zones, OpenVPN"]
     SW["Catalyst 3750 — niveau 2<br/>Transport des VLAN / trunk 802.1Q"]
-    USERS["VLAN 10 — Postes<br/>10.10.10.0/24<br/>Windows 11 et Linux graphique"]
-    INT["VLAN 20 — Serveurs internes<br/>10.10.20.0/26<br/>AD, DNS, DHCP, fichiers, bases, supervision"]
-    DMZ["VLAN 30 — DMZ<br/>10.10.30.0/27<br/>Web, extranet, échange documentaire, mail"]
-    ADM["VLAN 99 — Administration<br/>10.10.99.0/27<br/>Poste admin et interfaces de gestion"]
+    USERS["VLAN 10 — Postes<br/>10.74.180.0/24<br/>Windows 11 et Linux graphique"]
+    INT["VLAN 20 — Serveurs internes<br/>10.74.181.0/26<br/>AD, DNS, DHCP, fichiers, bases, supervision"]
+    DMZ["VLAN 30 — DMZ<br/>10.74.182.0/27<br/>Web, extranet, échange documentaire, mail"]
+    ADM["VLAN 99 — Administration<br/>10.74.183.0/27 (cible)<br/>Poste admin et interfaces de gestion"]
     VPN["Clients VPN — 10.10.50.0/24 proposé"]
     NAS["NAS de sauvegarde<br/>Emplacement et raccordement à confirmer"]
 
     EXT --- RTR
     RTR --- PUB
     PUB --- FW
-    FW --- SW
+    FW ---|"LAN : vmbr1 / nic1, trunk 802.1Q"| SW
     SW --- USERS
     SW --- INT
     SW --- DMZ
@@ -112,30 +112,46 @@ flowchart TB
     ADM -. "Placement envisagé, à confirmer" .- NAS
 ```
 
-Ce schéma représente les relations logiques. Le câblage physique, les interfaces de l'hyperviseur et les réseaux virtuels restent à documenter. Les liaisons ne représentent pas des autorisations de circulation sans restriction.
+Les liaisons représentent les chemins réseau, pas des autorisations de circulation.
+
+### Câblage et bridges Proxmox
+
+| Liaison | Rôle et état |
+|---|---|
+| HPE `nic0` / `vmbr0` → `SW01 Fa3/0/22` | Port access VLAN 99 ; accès de gestion Proxmox testé |
+| HPE `nic1` / `vmbr1` → `SW01 Fa3/0/2` | Bridge VLAN-aware sans IP de gestion ; trunk 802.1Q vérifié pour les VLAN 10, 20, 30 et 99 |
+| OPNsense `net1` / `vtnet1` → `vmbr1` | LAN : reçoit les VLAN tagués ; OPNsense porte l'IP de passerelle de chaque zone |
+| OPNsense `net0` / `vtnet0` → `vmbr2` | WAN : bridge virtuel isolé, sans câble physique, en attente de l'opérateur simulé |
+| Poste d'administration → `SW01 Fa3/0/21` | Accès local direct au VLAN 99 vérifié |
+| Windows Server → `SW01 Fa3/0/23` | Port access VLAN 20 ; serveur raccordé, connectivité depuis Debian interne à valider |
+| `SW01 Fa3/0/3` → switch général de la salle | Liaison partagée côté salle ; affectation du VLAN de gestion et accès depuis l'îlot à valider |
+
+Les deux câbles du HPE séparent la gestion de l'hôte du trunk des VM : une erreur sur `vmbr1` ou un arrêt d'OPNsense n'empêche pas d'ouvrir la console Proxmox depuis le port de gestion local.
 
 ### Plan de réseaux
 
-| Zone | Réseau | Capacité d'adressage / usage |
-|---|---|---|
-| Internet simulé | `198.51.100.0/24` | Postes externes et services externes simulés |
-| Bloc public du site | `203.0.113.0/29` | 6 adresses hôtes ; interconnexion opérateur / WAN |
-| VLAN 10 — Postes | `10.10.10.0/24` | 254 adresses hôtes ; couvre les 120 équipements demandés |
-| VLAN 20 — Serveurs internes | `10.10.20.0/26` | 62 adresses hôtes |
-| VLAN 30 — DMZ | `10.10.30.0/27` | 30 adresses hôtes |
-| VLAN 99 — Administration | `10.10.99.0/27` | 30 adresses hôtes |
-| Clients VPN | `10.10.50.0/24` proposé | Sous-réseau distinct ; attribution et règles à définir |
+**Bascule d'adressage en cours.** Les quatre groupes coordonnent leurs plages IP et les VLAN sur le switch général de la salle pour éviter les conflits. Le trinôme prévoit d'utiliser le bloc `10.74.180.0/22`, dont la réservation doit être confirmée dans le plan commun. Un VLAN de gestion dédié au groupe doit également être confirmé côté salle : des plages IP différentes ne séparent pas les diffusions DHCP.
 
-Les adresses des machines, passerelles, plages DHCP, interfaces physiques et le nom du domaine interne restent à fixer.
+| Zone | Réseau cible | Passerelle et adresses prévues |
+|---|---|---|
+| Internet simulé | `198.51.100.0/24` | Postes et services externes simulés |
+| Bloc public du site | `203.0.113.0/29` | Interconnexion opérateur / WAN |
+| VLAN 10 — Postes | `10.74.180.0/24` | OPNsense `10.74.180.1` ; étendue DHCP Windows prévue : `10.74.180.50` à `10.74.180.199` |
+| VLAN 20 — Serveurs internes | `10.74.181.0/26` | OPNsense `10.74.181.1` ; Debian interne `10.74.181.20` ; AD/DNS/DHCP prévu à `10.74.181.10` |
+| VLAN 30 — DMZ | `10.74.182.0/27` | OPNsense `10.74.182.1` ; Debian DMZ prévue à `10.74.182.10` |
+| VLAN 99 — Administration | `10.74.183.0/27` | OPNsense `10.74.183.30` ; Proxmox `10.74.183.1` ; `SW01` `10.74.183.2` ; poste admin `10.74.183.5` |
+| Clients VPN | `10.10.50.0/24` proposé | Sous-réseau distinct ; réservation, attribution et règles à confirmer |
+
+Le **VLAN 99 reste sur les anciennes adresses pendant les essais** : Proxmox `10.10.99.1/24`, `SW01` `10.10.99.2/27` et OPNsense `10.10.99.30/27`. La bascule vers `10.74.183.0/27` se fera séparément, depuis le port local et avec les consoles du Catalyst et du HPE disponibles. L'accès depuis l'îlot sera testé après le test direct.
 
 ### Composants envisagés
 
 | Composant | Zone | Rôle / logiciels envisagés |
 |---|---|---|
-| Routeur Cisco | Externe | Routage de l'Internet simulé et du bloc public |
+| Routeur opérateur simulé (VM à déployer) | Externe | Routage de l'Internet simulé et du bloc public |
 | Catalyst 3750 | Infrastructure | VLAN, ports d'accès, trunks et administration chiffrée |
 | OPNsense | Frontière des zones | Pare-feu, NAT, routage et OpenVPN |
-| Windows Server | VLAN 20 | Active Directory, DNS, DHCP et stratégies de groupe |
+| Windows Server physique | VLAN 20 | Active Directory, DNS, DHCP et stratégies de groupe |
 | Debian interne | VLAN 20 | Samba, PostgreSQL, Zabbix et rsyslog |
 | Debian DMZ | VLAN 30 | Nginx, Postfix, Dovecot, Roundcube et Nextcloud |
 | NAS | À confirmer | Stockage et protection des sauvegardes |
@@ -150,18 +166,13 @@ Le poste externe peut être utilisé successivement pour les deux rôles, avec V
 
 ### Dimensionnement initial à vérifier
 
-| Machine | RAM de départ proposée |
-|---|---:|
-| OPNsense | 2 Go |
-| Windows Server | 4 Go |
-| Debian interne | 4 Go |
-| Debian DMZ | 5 Go |
-| Windows 11 | 4 Go |
-| Linux graphique salarié | 2 Go |
-| Linux graphique externe | 2 Go |
-| **Total hors NAS** | **23 Go** |
+| VM créée | vCPU | RAM relevée | Disque système |
+|---|---:|---:|---:|
+| `100 debian-interne` | 2 | 4 096 Mio | 24 Gio |
+| `101 opnsense` | 2 | 8 128 Mio | 16 Gio |
+| `102 debian-dmz` | 2 | 4 096 Mio | 24 Gio |
 
-Ces allocations sont des estimations de travail, à ajuster par mesure. Environ 9 Go restent disponibles pour l'hôte, les marges et un éventuel NAS virtuel. Les allocations CPU et disque restent à établir, notamment après clarification du NAS.
+Le Windows Server physique ne consomme pas de ressources sur le HPE. Il reste à dimensionner les postes virtuels, le routeur simulé et le stockage des données, puis à mesurer la marge de l'hôte et à arrêter le choix du NAS.
 
 ### Sécurité et limites de conception
 
@@ -188,19 +199,22 @@ Les numéros ci-dessous sont des identifiants de travail, pas nécessairement le
 | 04 | Constituer le dossier documentaire | À faire — références à rassembler | Ethane |
 | 05 | Finaliser l'architecture et le dimensionnement | En cours | Alexandre |
 | 06 | Définir les droits, les flux et le plan de déploiement | En cours | Mendhy |
-| 07–11 | Virtualisation, Cisco, pare-feu, annuaire et postes | À faire | À répartir par ticket |
+| 07–11 | Virtualisation, Cisco, pare-feu, annuaire et postes | En cours — socle local vérifié ; intégration AD et postes à valider | À répartir par ticket |
 | 12–18 | Services, télétravail, supervision et sauvegardes | À faire | À répartir par ticket |
 | 19–22 | Mesures, audit, exploitation et recette | À faire | Collectif |
 | 23–24 | Formation, passation, rapport et démonstration | À faire | Collectif |
 
-### Sous-tâches de conception déjà réalisées
+### Sous-tâches de conception et de déploiement
 
 - [x] Identifier les quatre zones et proposer leurs sous-réseaux.
 - [x] Définir les rôles du routeur, du pare-feu et du switch.
 - [x] Identifier les machines et services envisagés.
 - [x] Décrire les regroupements et leurs principales limites.
 - [x] Identifier les arbitrages restant à obtenir.
+- [x] Installer Proxmox et créer les trois premières VM.
+- [x] Vérifier l'accès local aux interfaces de gestion et le chemin Debian interne → passerelle du VLAN 20.
 - [ ] Compléter l'adressage machine par machine.
+- [ ] Terminer la bascule d'adressage et vérifier le cloisonnement des groupes sur le switch général.
 - [ ] Produire le schéma physique.
 - [ ] Finaliser le budget CPU, mémoire et stockage.
 - [ ] Produire les cinq matrices de choix pondérées.
@@ -214,7 +228,7 @@ Les numéros ci-dessous sont des identifiants de travail, pas nécessairement le
 - **Réalisée / À vérifier** : travail terminé, vérification restante.
 - **Validée** : critères vérifiés et preuve identifiable disponible.
 
-R1, T1 et T2 sont actuellement **en cours**. La description d'un service dans l'architecture ne valide pas son déploiement. Aucun résultat technique de recette n'est encore revendiqué.
+R1, T1 et T2 sont actuellement **en cours**. Les essais du socle décrits ci-dessous sont des vérifications techniques intermédiaires ; les scénarios de recette du §4.4 restent à exécuter.
 
 ## 6. Journal des séances
 
@@ -274,14 +288,34 @@ Ce compte rendu est une synthèse rétrospective des deux séances. Les contribu
 5. Préparer le cahier de recette.
 6. Commencer la virtualisation et le socle réseau en salle.
 
+### Séance du 17 décembre 2026 — Virtualisation et socle réseau
+
+**Travail réalisé et vérifié**
+
+- Inventaire du HPE et mise en service de Proxmox ; création des VM Debian interne, OPNsense et Debian DMZ.
+- Configuration des ports du Catalyst et vérification du trunk vers Proxmox : VLAN 10, 20, 30 et 99 actifs et en transfert.
+- Accès HTTPS à Proxmox et à OPNsense vérifié depuis le port d'administration local.
+- Debian interne rattachée au VLAN 20 ; test réussi vers sa passerelle OPNsense `10.74.181.1`.
+
+**Incidents résolus**
+
+- Le port admin `Fa3/0/21` était en `err-disabled` après un déclenchement de BPDU Guard. Le port a été réactivé et l'accès local retesté, avec BPDU Guard conservé.
+- Le VLAN 20 était enregistré et assigné dans OPNsense, mais son périphérique n'apparaissait pas dans l'état actif. Le rechargement de la configuration VLAN et de l'interface a permis de reprendre le test depuis Debian.
+
+**Suite du déploiement**
+
+- Poursuivre la bascule d'adressage avec les autres groupes pour éviter les conflits ; confirmer la réservation de la plage et du VLAN de gestion côté salle.
+- Valider le VLAN 30 avec Debian DMZ, puis la connectivité et le DNS du Windows Server depuis Debian interne.
+- Activer le relais DHCP et vérifier le bail d'un poste de test sur le VLAN 10 après validation du DNS.
+
 ## 7. Questions et arbitrages enseignants
 
 | Sujet | Question | État |
 |---|---|---|
-| Calendrier final | Date du rendu et de la démonstration ? | 16 janvier 2027, information communiquée par l'équipe |
+| Calendrier final | Date du rendu et de la démonstration ? | Jeudi 14 janvier 2027 |
 | Séance d'incidents | À quelle séance seront provoqués les incidents de M5 ? | À confirmer |
-| Virtualisation | Quel hyperviseur est disponible ou autorisé ? | À confirmer |
-| Raccordement | Quelles interfaces, quels ports et quel câblage sont disponibles ? | À confirmer |
+| Virtualisation | Quel hyperviseur est utilisé sur le matériel du trinôme ? | Proxmox VE 9.3.1 installé |
+| Raccordement | Quelle plage et quel VLAN de gestion réserver au groupe sur le switch général ? | Coordination entre groupes en cours ; accès depuis l'îlot à valider |
 | NAS | Équipement externe ou VM ? Capacité, accès et disponibilité ? | À confirmer |
 | Sauvegardes nocturnes | Les VM peuvent fonctionner la nuit pour prouver l'exécution des scripts | Possibilité confirmée par l'équipe ; organiser le créneau et vérifier la disponibilité de l'hôte et du NAS |
 | Téléchargements | Comment obtenir les ISO, paquets, mises à jour et données d'audit ? | À confirmer |
@@ -339,8 +373,8 @@ Clonage par SSH :
 git clone git@github.com:LeSurvivant9/sae4a-valdore-services.git
 ```
 
-Le dossier **`annex/` est conservé uniquement en local et exclu du suivi Git**. Il contient notamment le sujet et le premier jet PDF ; ces fichiers ne seront pas présents lors d'un clonage du dépôt.
+Les dossiers **`annex/`** (notamment le sujet et le premier jet PDF) et **`iso/`** (médias d'installation, y compris les archives) sont conservés en local et exclus du suivi Git.
 
-Les fichiers macOS, exports locaux de conversations, images d'installation, disques de VM et certains formats de secrets sont également ignorés.
+Les captures brutes `figures/Screenshot *.png` sont ignorées ; les schémas et preuves expurgées peuvent être versionnés sous un autre nom. Les fichiers macOS, exports locaux de conversations, images d'installation, disques de VM et certains formats de secrets sont également ignorés.
 
 Avant chaque commit, vérifier les fichiers sélectionnés. Le `.gitignore` ne remplace pas la vérification des exports de configuration : ils peuvent contenir des mots de passe, certificats privés ou jetons.
